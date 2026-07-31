@@ -186,6 +186,25 @@
 
   button.delete-btn:hover { background: #fde8e8; }
 
+  .seg {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .seg button {
+    flex: 1;
+    background: #fff;
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .seg button.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
   .stats {
     display: grid;
     grid-template-columns: 1fr;
@@ -194,7 +213,7 @@
 
   @media (min-width: 600px) {
     .stats {
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
     }
   }
 
@@ -347,6 +366,10 @@
     white-space: nowrap;
   }
 
+  .expense-amount.income {
+    color: var(--green);
+  }
+
   .clear-row {
     display: flex;
     justify-content: flex-end;
@@ -379,6 +402,12 @@
     </div>
 
     <div class="stats">
+      <div class="stat" id="stat-income">
+        <div class="stat-label">Income</div>
+        <div class="stat-value" id="income-amount">--</div>
+        <div class="stat-sub" id="income-sub"></div>
+      </div>
+
       <div class="stat" id="stat-spent">
         <div class="stat-label">Spent</div>
         <div class="stat-value" id="spent-amount">$0.00</div>
@@ -414,10 +443,14 @@
   <div class="modal-overlay" id="add-modal" hidden>
     <div class="modal">
       <div class="modal-header">
-        <div class="section-title" style="margin: 0;">Add an expense</div>
+        <div class="section-title" style="margin: 0;" id="add-modal-title">Add an expense</div>
         <button class="ghost modal-close" id="close-add" type="button">&times;</button>
       </div>
       <form id="expense-form">
+        <div class="seg" id="entry-type">
+          <button type="button" class="active" data-kind="expense">Expense</button>
+          <button type="button" data-kind="income">Income</button>
+        </div>
         <div class="form-row">
           <div>
             <label for="description">Description</label>
@@ -446,7 +479,7 @@
           </div>
         </div>
         <div class="modal-actions">
-          <button type="submit">Add expense</button>
+          <button type="submit" id="add-submit">Add expense</button>
         </div>
       </form>
     </div>
@@ -460,7 +493,7 @@
       </div>
       <div class="settings-grid">
         <div>
-          <label for="income">Monthly income ($)</label>
+          <label for="income">Default monthly income ($)</label>
           <input id="income" name="income" type="number" min="0" step="0.01" placeholder="e.g. 4000">
         </div>
         <div>
@@ -468,7 +501,7 @@
           <input id="budget" name="budget" type="number" min="0" step="0.01" placeholder="e.g. 2500">
         </div>
       </div>
-      <p class="settings-hint">Savings target = income &minus; budget. Adjust these to see your numbers update.</p>
+      <p class="settings-hint">Savings target = income &minus; budget. Income is taken from your monthly income entries; this default is only used when a month has none.</p>
       <div class="modal-actions">
         <button class="ghost" id="done-settings" type="button">Done</button>
       </div>
@@ -506,12 +539,18 @@
     return dateStr.slice(0, 7);
   }
 
-  function expensesForMonth(ym) {
-    return expenses.filter(e => monthOf(e.date) === ym);
+  function isExpense(e) {
+    return e.kind !== "income";
   }
 
-  function monthTotal(ym) {
-    return expensesForMonth(ym).reduce((sum, e) => sum + e.amount, 0);
+  function entriesForMonth(ym, kind) {
+    return expenses.filter(e =>
+      monthOf(e.date) === ym && (kind === "income" ? e.kind === "income" : isExpense(e))
+    );
+  }
+
+  function monthTotal(ym, kind) {
+    return entriesForMonth(ym, kind).reduce((sum, e) => sum + e.amount, 0);
   }
 
   function fmtMonth(ym) {
@@ -527,11 +566,30 @@
   }
 
   function renderStats() {
-    const spent = monthTotal(selectedMonth);
-    const income = parseFloat(settings.income);
+    const spent = monthTotal(selectedMonth, "expense");
+    const entryIncome = monthTotal(selectedMonth, "income");
+    const income = entryIncome > 0 ? entryIncome : parseFloat(settings.income);
     const budget = parseFloat(settings.budget);
 
     document.getElementById("spent-amount").textContent = money(spent);
+
+    const incomeStat = document.getElementById("stat-income");
+    const incomeAmount = document.getElementById("income-amount");
+    const incomeSub = document.getElementById("income-sub");
+
+    if (entryIncome > 0) {
+      incomeAmount.textContent = money(entryIncome);
+      setClass(incomeStat, "good");
+      incomeSub.textContent = "from entries this month";
+    } else if (income > 0) {
+      incomeAmount.textContent = money(income);
+      setClass(incomeStat, "");
+      incomeSub.textContent = "default (no income entries)";
+    } else {
+      incomeAmount.textContent = "--";
+      setClass(incomeStat, "");
+      incomeSub.textContent = "Add income entries";
+    }
 
     const spentStat = document.getElementById("stat-spent");
     const spentBar = document.getElementById("spent-bar");
@@ -591,24 +649,35 @@
 
   function renderList() {
     const list = document.getElementById("expense-list");
-    document.getElementById("list-title").textContent = `Expenses — ${fmtMonth(selectedMonth)}`;
-    const monthExpenses = expensesForMonth(selectedMonth);
+    document.getElementById("list-title").textContent = fmtMonth(selectedMonth);
 
-    if (monthExpenses.length === 0) {
-      list.innerHTML = '<div class="empty">No expenses this month. Add one above.</div>';
-      return;
-    }
+    const incomes = entriesForMonth(selectedMonth, "income");
+    const monthExpenses = entriesForMonth(selectedMonth, "expense");
+    const sortByDate = (a, b) => b.date.localeCompare(a.date);
 
-    const sorted = [...monthExpenses].sort((a, b) => b.date.localeCompare(a.date));
-    list.innerHTML = sorted.map(e => `
+    const item = (e) => `
       <div class="expense-item">
         <div class="expense-main">
           <div class="expense-name">${escapeHtml(e.description)}</div>
           <div class="expense-meta">${e.category} &middot; ${e.date}</div>
         </div>
-        <span class="expense-amount">${money(e.amount)}</span>
+        <span class="expense-amount${e.kind === "income" ? " income" : ""}">${money(e.amount)}</span>
         <button class="delete-btn" data-id="${e.id}" type="button">Delete</button>
-      </div>`).join("");
+      </div>`;
+
+    let html = "";
+    if (incomes.length > 0) {
+      html += '<div class="section-title" style="margin-top: 4px;">Income</div>';
+      html += [...incomes].sort(sortByDate).map(item).join("");
+    }
+    html += '<div class="section-title" style="margin-top: 12px;">Expenses</div>';
+    if (monthExpenses.length === 0) {
+      html += '<div class="empty">No expenses this month.</div>';
+    } else {
+      html += [...monthExpenses].sort(sortByDate).map(item).join("");
+    }
+
+    list.innerHTML = html;
   }
 
   function renderMonth() {
@@ -652,6 +721,26 @@
   function closeAdd() {
     addModal.hidden = true;
   }
+
+  const CATEGORIES = {
+    expense: ["Food", "Transport", "Housing", "Utilities", "Entertainment", "Health", "Shopping", "Other"],
+    income: ["Paycheck", "Freelance", "Side gig", "Gift", "Investment", "Other"]
+  };
+  const entryTypeButtons = document.querySelectorAll("#entry-type button");
+  const categorySelect = document.getElementById("category");
+  const addModalTitle = document.getElementById("add-modal-title");
+  const addSubmit = document.getElementById("add-submit");
+  let entryKind = "expense";
+
+  function setEntryKind(kind) {
+    entryKind = kind;
+    entryTypeButtons.forEach(btn => btn.classList.toggle("active", btn.dataset.kind === kind));
+    categorySelect.innerHTML = CATEGORIES[kind].map(c => `<option>${c}</option>`).join("");
+    addModalTitle.textContent = kind === "income" ? "Add income" : "Add an expense";
+    addSubmit.textContent = kind === "income" ? "Add income" : "Add expense";
+  }
+
+  entryTypeButtons.forEach(btn => btn.addEventListener("click", () => setEntryKind(btn.dataset.kind)));
 
   document.getElementById("add-btn").addEventListener("click", () => {
     document.getElementById("description").focus();
@@ -697,6 +786,7 @@
       amount: Math.round(parseFloat(form.amount.value) * 100) / 100,
       category: form.category.value,
       date: form.date.value,
+      kind: entryKind,
     });
 
     save();
@@ -720,7 +810,7 @@
   });
 
   document.getElementById("clear-month").addEventListener("click", () => {
-    if (!confirm(`Delete all expenses for ${fmtMonth(selectedMonth)}?`)) return;
+    if (!confirm(`Delete all entries for ${fmtMonth(selectedMonth)}?`)) return;
     const remaining = expenses.filter(e => monthOf(e.date) !== selectedMonth);
     expenses.length = 0;
     expenses.push(...remaining);
